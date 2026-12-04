@@ -1,0 +1,30 @@
+# 强制所有文本文件使用 LF 换行（Linux 编译必需）
+* text=auto eol=lf
+
+# 二进制文件
+*.bin binary
+*.apk binary
+*.ipk binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.gz binary
+*.xz binary
+*.7z binary
+*.zip binary
+
+# 明确指定 LF
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.mk text eol=lf
+Makefile text eol=lf
+*.patch text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.dts text eol=lf
+*.dtsi text eol=lf
+*.config text eol=lf
+*.json text eol=lf
