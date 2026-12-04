@@ -1,0 +1,34 @@
+#!/bin/sh
+# ZeroWrt 无线默认参数调优（仅首次启动写入）
+#
+# 时序说明：/etc/init.d/boot (S10) 先执行 /sbin/wifi config 生成
+# radio/iface，再执行本目录下的 uci-defaults，所以此处 section 已存在。
+# 若不存在（例如无线驱动未就绪），直接跳过，保持系统默认，绝不凭空建 section。
+
+[ -f /etc/config/wireless ] || exit 0
+
+# 注意：uci get wireless.radio0 返回 section 类型 "wifi-device"；
+#       wireless.radio0.type 是选项 type='mac80211'，不能用它判断。
+[ "$(uci -q get wireless.radio0)" = "wifi-device" ] || exit 0
+
+# 2.4G：HE20 抗干扰，关闭 802.11b 低速率（提升空口效率）
+uci -q set wireless.radio0.htmode='HE20'
+uci -q set wireless.radio0.legacy_rates='0'
+
+# 5G：HE80 固定 36 信道（非 DFS 低段），关闭低速率
+if [ "$(uci -q get wireless.radio1)" = "wifi-device" ]; then
+	uci -q set wireless.radio1.htmode='HE80'
+	uci -q set wireless.radio1.channel='36'
+	uci -q set wireless.radio1.legacy_rates='0'
+fi
+
+# 快速漫游辅助：仅 11k 邻居报告
+# 注意：bss_transition(802.11v) 需要完整版 wpad，本镜像用 wpad-basic-mbedtls，
+# 写入会导致 hostapd 报 "unknown configuration item" 并拒绝启动 BSS。
+for s in $(uci show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
+	uci -q set wireless.$s.ieee80211k='1'
+done
+
+uci commit wireless
+
+exit 0
