@@ -1,0 +1,36 @@
+#!/bin/sh /etc/rc.common
+# ZeroWrt: 应用「防火墙 - 区域设置 - 常规设置」中选择的 TCP 拥塞控制算法。
+#
+# 启动时机放在 sysctl(11) 之后，保证 /etc/sysctl.d/12-tcp-bbr.conf 已执行完毕，
+# 再由本服务按 UCI 配置覆盖，避免 UI 选择被开机脚本改回去。
+# 另外通过 /usr/share/ucitrack/zerowrt-tcpcc.json 注册 firewall 配置变更触发，
+# LuCI 保存并应用后立即重新生效，无需重启。
+
+START=13
+
+apply_cc() {
+	local cc
+
+	cc="$(uci -q get firewall.@defaults[0].tcp_congestion_control)"
+
+	case "$cc" in
+		bbr|cubic) ;;
+		*) cc="bbr" ;;
+	esac
+
+	[ "$cc" = "bbr" ] && modprobe tcp_bbr >/dev/null 2>&1
+
+	sysctl -qw "net.ipv4.tcp_congestion_control=$cc" >/dev/null 2>&1
+}
+
+start() {
+	apply_cc
+}
+
+stop() {
+	return 0
+}
+
+reload() {
+	apply_cc
+}
