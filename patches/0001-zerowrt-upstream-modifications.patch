@@ -1,0 +1,158 @@
+diff --git a/include/rootfs.mk b/include/rootfs.mk
+index 02fa3b1..47f8056 100644
+--- a/include/rootfs.mk
++++ b/include/rootfs.mk
+@@ -123,5 +123,7 @@ define prepare_rootfs
+ 		$(1)/var/lock/*.lock
+ 	$(call clean_ipkg,$(1))
+ 	$(call mklibs,$(1))
++	-find $(1) -type f -perm -0002 -exec chmod go-w {} +
++	-find $(1) -type d -perm -0002 ! -path '$(1)/tmp' -exec chmod go-w {} +
+ 	$(if $(SOURCE_DATE_EPOCH),find $(1)/ -mindepth 1 -execdir touch -hcd "@$(SOURCE_DATE_EPOCH)" "{}" +)
+ endef
+diff --git a/package/base-files/files/etc/banner b/package/base-files/files/etc/banner
+index e871a96..22747ce 100644
+--- a/package/base-files/files/etc/banner
++++ b/package/base-files/files/etc/banner
+@@ -1,8 +1,8 @@
+-  _______                     ________        __
+- |       |.-----.-----.-----.|  |  |  |.----.|  |_
+- |   -   ||  _  |  -__|     ||  |  |  ||   _||   _|
+- |_______||   __|_____|__|__||________||__|  |____|
+-          |__| W I R E L E S S   F R E E D O M
+- -----------------------------------------------------
+- %D %V, %C Dave's Guitar
+- -----------------------------------------------------
++  =====================================================
++     Z E R O W R T   -   OpenWrt Firmware
++  =====================================================
++   %D %V, %C
++   Device : CMCC XR30 (MT7981B)
++   LuCI   : http://10.0.0.1
++   WiFi   : ZeroWrt_2.4G / ZeroWrt_5G
++  =====================================================
+diff --git a/package/libs/libnftnl/Makefile b/package/libs/libnftnl/Makefile
+index dd0de5c..c41b9bb 100644
+--- a/package/libs/libnftnl/Makefile
++++ b/package/libs/libnftnl/Makefile
+@@ -19,6 +19,7 @@ PKG_HASH:=607da28dba66fbdeccf8ef1395dded9077e8d19f2995f9a4d45a9c2f0bcffba8
+ PKG_MAINTAINER:=Steven Barth <steven@midlink.org>
+ PKG_LICENSE:=GPL-2.0-or-later
+ PKG_LICENSE_FILES:=COPYING
++PKG_FIXUP:=autoreconf
+ 
+ PKG_INSTALL:=1
+ PKG_BUILD_PARALLEL:=1
+diff --git a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network b/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+index b60e306..9610e17 100644
+--- a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
++++ b/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+@@ -11,6 +11,8 @@ mediatek_setup_interfaces()
+ 	abt,asr3000|\
+ 	buffalo,wsr-6000ax8|\
+ 	cmcc,rax3000m|\
++	cmcc,xr30|\
++	cmcc,xr30-emmc|\
+ 	h3c,magic-nx30-pro|\
+ 	imou,hx21|\
+ 	konka,komi-a31|\
+diff --git a/target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults b/target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults
+index 4d4131e..fd68a28 100644
+--- a/target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults
++++ b/target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults
+@@ -9,6 +9,21 @@ openwrt,one)
+ 	ucidef_set_wireless_mac_count 2g 7
+ 	ucidef_set_wireless_mac_count 5g 7
+ 	;;
++cmcc,xr30|cmcc,xr30-emmc)
++	# 主机名
++	ucidef_set_hostname "ZeroWrt"
++
++	# LAN 管理地址 10.0.0.1（端口由 02_network 设置，此处只补 IP）
++	ucidef_set_interface lan ipaddr "10.0.0.1" netmask "255.255.255.0"
++
++	# 无线默认配置（country 必须设置，否则 mac80211 会丢弃 5G 的 defaults）
++	ucidef_set_country "CN"
++	ucidef_set_wireless 2g "ZeroWrt_2.4G" psk2 "password"
++	ucidef_set_wireless 5g "ZeroWrt_5G" psk2 "password"
++
++	# root 密码 password
++	ucidef_set_root_password_hash '$1$ZeroWrt$MC313HjcppnhMHfeiSzn1/'
++	;;
+ esac
+ 
+ board_config_flush
+diff --git a/target/linux/mediatek/filogic/base-files/etc/hotplug.d/firmware/11-mt76-caldata b/target/linux/mediatek/filogic/base-files/etc/hotplug.d/firmware/11-mt76-caldata
+index 90125db..8dd987b 100644
+--- a/target/linux/mediatek/filogic/base-files/etc/hotplug.d/firmware/11-mt76-caldata
++++ b/target/linux/mediatek/filogic/base-files/etc/hotplug.d/firmware/11-mt76-caldata
+@@ -20,6 +20,9 @@ case "$FIRMWARE" in
+ 	tplink,fr365-v1)
+ 		ln -sf /tmp/wlan/radio /lib/firmware/$FIRMWARE
+ 		;;
++	cmcc,xr30-emmc)
++		caldata_extract_mmc "factory" 0x0 0x1000
++		;;
+ 	esac
+ 	;;
+ "mediatek/mt7986_eeprom_mt7975_dual.bin")
+diff --git a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+index f7cbd40..eeb2912 100644
+--- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+@@ -174,6 +174,7 @@ platform_do_upgrade() {
+ 	acer,vero-w6m|\
+ 	airpi,ap3000m|\
+ 	arcadyan,mozart|\
++	cmcc,xr30-emmc|\
+ 	glinet,gl-mt2500|\
+ 	glinet,gl-mt2500-airoha|\
+ 	glinet,gl-mt6000|\
+@@ -448,6 +449,7 @@ platform_copy_config() {
+ 	acer,vero-w6m|\
+ 	airpi,ap3000m|\
+ 	arcadyan,mozart|\
++	cmcc,xr30-emmc|\
+ 	glinet,gl-mt2500|\
+ 	glinet,gl-mt2500-airoha|\
+ 	glinet,gl-mt6000|\
+diff --git a/target/linux/mediatek/image/filogic.mk b/target/linux/mediatek/image/filogic.mk
+index 347169c..31e9f84 100644
+--- a/target/linux/mediatek/image/filogic.mk
++++ b/target/linux/mediatek/image/filogic.mk
+@@ -952,6 +952,35 @@ define Device/cmcc_rax3000m
+ endef
+ TARGET_DEVICES += cmcc_rax3000m
+ 
++define Device/cmcc_xr30
++  DEVICE_VENDOR := CMCC
++  DEVICE_MODEL := XR30
++  DEVICE_DTS := mt7981b-cmcc-xr30
++  DEVICE_DTS_DIR := ../dts
++  DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware kmod-usb3 \
++	e2fsprogs f2fsck mkf2fs
++  UBINIZE_OPTS := -E 5
++  BLOCKSIZE := 128k
++  PAGESIZE := 2048
++  IMAGE_SIZE := 116736k
++  KERNEL_IN_UBI := 1
++  IMAGES += factory.bin
++  IMAGE/factory.bin := append-ubi | check-size $$$$(IMAGE_SIZE)
++  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
++endef
++TARGET_DEVICES += cmcc_xr30
++
++define Device/cmcc_xr30-emmc
++  DEVICE_VENDOR := CMCC
++  DEVICE_MODEL := XR30 (eMMC)
++  DEVICE_DTS := mt7981b-cmcc-xr30-emmc
++  DEVICE_DTS_DIR := ../dts
++  DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware kmod-usb3 \
++	e2fsprogs f2fsck mkf2fs losetup kmod-fs-f2fs kmod-mmc
++  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
++endef
++TARGET_DEVICES += cmcc_xr30-emmc
++
+ define Device/comfast_cf-e393ax
+   DEVICE_VENDOR := COMFAST
+   DEVICE_MODEL := CF-E393AX
