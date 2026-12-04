@@ -31,18 +31,6 @@ index e871a96..22747ce 100644
 +   LuCI   : http://10.0.0.1
 +   WiFi   : ZeroWrt_2.4G / ZeroWrt_5G
 +  =====================================================
-diff --git a/package/libs/libnftnl/Makefile b/package/libs/libnftnl/Makefile
-index dd0de5c..c41b9bb 100644
---- a/package/libs/libnftnl/Makefile
-+++ b/package/libs/libnftnl/Makefile
-@@ -19,6 +19,7 @@ PKG_HASH:=607da28dba66fbdeccf8ef1395dded9077e8d19f2995f9a4d45a9c2f0bcffba8
- PKG_MAINTAINER:=Steven Barth <steven@midlink.org>
- PKG_LICENSE:=GPL-2.0-or-later
- PKG_LICENSE_FILES:=COPYING
-+PKG_FIXUP:=autoreconf
- 
- PKG_INSTALL:=1
- PKG_BUILD_PARALLEL:=1
 diff --git a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network b/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
 index b60e306..9610e17 100644
 --- a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
