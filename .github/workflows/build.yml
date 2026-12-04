@@ -6,7 +6,7 @@ on:
       OP_IP:
         description: 'Management IP'
         required: false
-        default: '192.168.2.1'
+        default: '10.0.0.1'
         type: string
       CUSTOM_PLUGINS:
         description: 'Extra packages (space separated)'
@@ -14,7 +14,7 @@ on:
         default: 'luci-app-ttyd'
         type: string
       VERIFY_ONLY:
-        description: 'Verification mode: apply patches + check config, skip full compile'
+        description: 'Verification mode: inject + check config, skip full compile'
         required: false
         default: false
         type: boolean
@@ -75,61 +75,54 @@ jobs:
         git clone -b $REPO_BRANCH --single-branch --depth 1 $REPO_URL $SOURCE_NAME
         ln -sf /workdir/$SOURCE_NAME $GITHUB_WORKSPACE/$SOURCE_NAME
 
-    - name: Copy DIY files (DTS only, no fullcone patches)
+    - name: Copy DTS
       run: |
         cd /workdir/$SOURCE_NAME
-        # 只拷贝 DTS 和 uci-defaults（不含 nft-fullcone 补丁）
         mkdir -p target/linux/mediatek/dts
         cp -a $GITHUB_WORKSPACE/diy/target/linux/mediatek/dts/* target/linux/mediatek/dts/
-        echo "=== DTS 拷贝完成 ==="
-        ls -la target/linux/mediatek/dts/mt7981b-cmcc-xr30* 2>/dev/null || echo "DTS 未找到"
+        echo "=== DTS ==="
+        ls -la target/linux/mediatek/dts/mt7981b-cmcc-xr30*
 
-        # 拷贝 uci-defaults（WiFi 默认值，去掉 fullcone 那个）
         mkdir -p target/linux/mediatek/filogic/base-files/etc/uci-defaults
         cp -a $GITHUB_WORKSPACE/diy/target/linux/mediatek/filogic/base-files/etc/uci-defaults/90-zerowrt-wifi \
               target/linux/mediatek/filogic/base-files/etc/uci-defaults/ 2>/dev/null || true
 
-        # 拷贝 BBR 服务脚本
         mkdir -p files/etc/init.d files/usr/share/ucitrack
         cp -a $GITHUB_WORKSPACE/diy/files/etc/init.d/zerowrt-tcpcc files/etc/init.d/ 2>/dev/null || true
         cp -a $GITHUB_WORKSPACE/diy/files/usr/share/ucitrack/zerowrt-tcpcc.json files/usr/share/ucitrack/ 2>/dev/null || true
 
-        # 拷贝语言包默认值
         mkdir -p package/base-files/files/etc/uci-defaults
         cp -a $GITHUB_WORKSPACE/diy/package/base-files/files/etc/uci-defaults/95-zerowrt-luci-lang \
               package/base-files/files/etc/uci-defaults/ 2>/dev/null || true
 
-        # 应用对上游文件的修改补丁（跳过 fullcone 相关的 hunk）
-        PATCH_FILE="$GITHUB_WORKSPACE/patches/0001-zerowrt-upstream-modifications.patch"
-        echo "=== 尝试 git apply ==="
-        if git apply --check "$PATCH_FILE" 2>/dev/null; then
-          git apply "$PATCH_FILE" && echo "OK: git apply 成功"
-        else
-          echo "git apply 失败，尝试 --reject（部分应用）..."
-          git apply --reject "$PATCH_FILE" 2>&1 | head -30 || true
-          echo "--- 检查是否产生 .rej ---"
-          find . -name "*.rej" -maxdepth 6 2>/dev/null | head -10 || echo "无 .rej"
-        fi
+    - name: Inject XR30 support (no patch)
+      run: |
+        cd /workdir/$SOURCE_NAME
+        chmod +x $GITHUB_WORKSPACE/scripts/xr30_inject.sh
+        bash $GITHUB_WORKSPACE/scripts/xr30_inject.sh
 
-        echo "=== 验证 ==="
-        echo "--- 02_network 中的 xr30 ---"
-        grep -n "xr30" target/linux/mediatek/filogic/base-files/etc/board.d/02_network || echo "  未找到"
-        echo "--- filogic.mk 中的 xr30 ---"
-        grep -n "xr30" target/linux/mediatek/image/filogic.mk || echo "  未找到"
+    - name: Show injected diff
+      run: |
+        cd /workdir/$SOURCE_NAME
+        echo "=== 02_network 上下文 ==="
+        grep -n -B2 -A2 'cmcc,xr30' target/linux/mediatek/filogic/base-files/etc/board.d/02_network || echo "  ✗ 未注入"
+        echo ""
+        echo "=== 04_defaults 上下文 ==="
+        grep -n -A10 'cmcc,xr30)' target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults || echo "  ✗ 未注入"
+        echo ""
+        echo "=== filogic.mk Device 定义 ==="
+        grep -n -A20 'define Device/cmcc_xr30' target/linux/mediatek/image/filogic.mk || echo "  ✗ 未注入"
 
     - name: Clone kenzok8 daede source
       run: |
         cd /workdir
         git clone --depth=1 https://github.com/kenzok8/openwrt-daede daede-src
-        echo "=== daede 仓库结构 ==="
-        ls -la daede-src/
 
     - name: Replace daede packages
       run: |
         cd /workdir/$SOURCE_NAME
         mkdir -p package/porxy
         rm -rf package/porxy/dae package/porxy/daed package/porxy/luci-app-daede
-        # 检查 daede 仓库里包的目录名
         for d in /workdir/daede-src/*/; do
           name=$(basename "$d")
           if [ -f "$d/Makefile" ]; then
@@ -137,7 +130,7 @@ jobs:
             cp -a "$d" package/porxy/
           fi
         done
-        echo "=== package/porxy 内容 ==="
+        echo "=== package/porxy ==="
         ls -la package/porxy/
 
     - name: Update feeds
@@ -149,10 +142,8 @@ jobs:
     - name: Configure
       run: |
         cd /workdir/$SOURCE_NAME
-        # 载入 ZeroWrt 基础配置
         cp $GITHUB_WORKSPACE/config/zerowrt.config .config
 
-        # 追加 XR30 NAND 设备配置 + daede + BTF + 自定义插件
         cat >> .config <<EOF
 
         CONFIG_TARGET_mediatek=y
@@ -173,11 +164,10 @@ jobs:
         CONFIG_DAED_USE_KERNEL_BTF=y
         # CONFIG_DAED_USE_VMLINUX_BTF is not set
 
-        # === 去掉 PassWall ===
-        # CONFIG_PACKAGE_zerowrt-passwall is not set
+        # === 关闭全锥形（补丁不兼容 libnftnl 1.3.1）===
+        # CONFIG_PACKAGE_kmod-nft-fullcone is not set
         EOF
 
-        # 追加用户自定义包
         IFS=' ' read -r -a plugins <<< "${{ github.event.inputs.CUSTOM_PLUGINS }}"
         for plugin in "${plugins[@]}"; do
           case "$plugin" in
@@ -186,40 +176,30 @@ jobs:
           echo "CONFIG_PACKAGE_${plugin}=y" >> .config
         done
 
-        # 改管理 IP
-        sed -i "s/192\.168\.1\.1/${{ github.event.inputs.OP_IP }}/" package/base-files/files/bin/config_generate || true
-
-        # 生成最终配置
         make defconfig
 
         echo "=== 最终配置检查 ==="
-        grep -E 'CONFIG_TARGET_DEVICE.*xr30|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_daed|CONFIG_DAED_USE_KERNEL_BTF|CONFIG_PACKAGE_luci-app-ttyd|zerowrt-passwall' .config || true
+        grep -E 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_xr30=|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_daed=|CONFIG_DAED_USE_KERNEL_BTF|CONFIG_PACKAGE_luci-app-ttyd=|CONFIG_PACKAGE_kmod-nft-fullcone' .config || echo "  未找到关键配置"
 
     - name: Verify mode report
       if: ${{ github.event.inputs.VERIFY_ONLY == 'true' }}
       run: |
         cd /workdir/$SOURCE_NAME
         echo "############ VERIFY REPORT ############"
-        echo "--- 补丁残留 .rej 检查 ---"
-        find . -name "*.rej" 2>/dev/null | head -20 || echo "  无 .rej（补丁全部应用成功）"
-        echo ""
-        echo "--- DTS 文件 ---"
-        ls -la target/linux/mediatek/dts/mt7981b-cmcc-xr30* 2>/dev/null || echo "  DTS 缺失!"
-        echo ""
-        echo "--- 02_network 中的 xr30 ---"
-        grep -c "xr30" target/linux/mediatek/filogic/base-files/etc/board.d/02_network 2>/dev/null || echo "  0 处"
-        echo ""
-        echo "--- 04_defaults 中的 xr30 ---"
-        grep -c "xr30" target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults 2>/dev/null || echo "  0 处"
-        echo ""
-        echo "--- filogic.mk 中的 Device/cmcc_xr30 ---"
-        grep -c "Device/cmcc_xr30" target/linux/mediatek/image/filogic.mk 2>/dev/null || echo "  0 处"
-        echo ""
+        echo "--- 02_network xr30 数量 ---"
+        grep -c 'cmcc,xr30' target/linux/mediatek/filogic/base-files/etc/board.d/02_network 2>/dev/null || echo 0
+        echo "--- 04_defaults xr30 数量 ---"
+        grep -c 'cmcc,xr30' target/linux/mediatek/filogic/base-files/etc/board.d/04_defaults 2>/dev/null || echo 0
+        echo "--- filogic.mk Device 数量 ---"
+        grep -c 'Device/cmcc_xr30' target/linux/mediatek/image/filogic.mk 2>/dev/null || echo 0
         echo "--- .config 关键项 ---"
-        grep -E 'DEVICE_cmcc_xr30|KERNEL_DEBUG_INFO_BTF|PACKAGE_daed|DAED_USE_KERNEL_BTF|PACKAGE_luci-app-ttyd|PACKAGE_kmod-nft-fullcone' .config || echo "  未找到"
-        echo ""
-        echo "--- daede 包目录 ---"
-        ls -la package/porxy/ 2>/dev/null || echo "  package/porxy 不存在"
+        grep -E 'DEVICE_cmcc_xr30=|KERNEL_DEBUG_INFO_BTF|PACKAGE_daed=|DAED_USE_KERNEL_BTF|PACKAGE_luci-app-ttyd=|kmod-nft-fullcone' .config || echo "  未找到"
+        echo "--- package/porxy ---"
+        ls package/porxy/ 2>/dev/null || echo "  不存在"
+        echo "--- 编译目标验证 ---"
+        echo "target/linux compile -n:" >/dev/null
+        make -s prepare-tmpinfo 2>/dev/null || true
+        grep -q 'cmcc_xr30' tmp/.targetinfo 2>/dev/null && echo "  ✓ XR30 在 targetinfo 中" || echo "  ✗ XR30 不在 targetinfo"
         echo "############ END VERIFY ############"
 
     - name: Download package sources
