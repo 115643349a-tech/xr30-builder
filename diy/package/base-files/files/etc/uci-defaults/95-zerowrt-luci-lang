@@ -1,0 +1,5 @@
+#!/bin/sh
+# 默认使用简体中文界面
+uci -q set luci.main.lang='zh-cn'
+uci -q commit luci
+exit 0
