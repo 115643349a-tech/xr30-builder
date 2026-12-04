@@ -1,8 +1,0 @@
-#!/bin/sh
-# ZeroWrt 全锥形 NAT 默认启用（UDP 全锥；firewall4 启动时会自检表达式，不可用则自动回退为普通 masq）
-uci -q set firewall.@defaults[0].fullcone='1'
-uci -q set firewall.wan.fullcone4='1'
-uci -q set firewall.wan.fullcone6='1'
-uci commit firewall
-
-exit 0
