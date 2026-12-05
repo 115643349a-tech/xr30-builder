@@ -242,6 +242,19 @@ jobs:
             echo "  $cfg 插入到开头"
           fi
         done
+        # 注意：BPF_TOOLCHAIN 的 choice 带 "if DEVEL"，普通构建下无法用 Kconfig 选择，
+        # defconfig 会强制回落。所以这些项必须在 defconfig 之后用 sed 写死，且之后不能再跑 defconfig。
+        for cfg in CONFIG_BPF_TOOLCHAIN_HOST CONFIG_USE_LLVM_HOST; do
+          if grep -q "^$cfg=y" .config; then
+            echo "  $cfg 已是 y"
+          elif grep -q "^# $cfg is not set" .config; then
+            sed -i "s/^# $cfg is not set/$cfg=y/" .config
+            echo "  $cfg 改为 y"
+          else
+            sed -i "1i $cfg=y" .config
+            echo "  $cfg 插入到开头"
+          fi
+        done
         # 关闭 build-llvm / none
         sed -i 's/^CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y/# CONFIG_BPF_TOOLCHAIN_BUILD_LLVM is not set/' .config
         sed -i 's/^CONFIG_BPF_TOOLCHAIN_NONE=y/# CONFIG_BPF_TOOLCHAIN_NONE is not set/' .config
@@ -251,21 +264,6 @@ jobs:
         else
           sed -i '1i CONFIG_BPF_TOOLCHAIN_HOST_PATH="/usr"' .config
         fi
-
-        # 手动改过的 .config 需要再过一次 defconfig，让 package choice（如 DAED_USE_KERNEL_BTF）重新求值
-        echo "=== 第二次 defconfig，让依赖关系收敛 ==="
-        make defconfig
-
-        # defconfig 可能又把 BTF 收回去，最后再兜一次
-        for cfg in CONFIG_KERNEL_DEBUG_INFO CONFIG_KERNEL_DEBUG_INFO_BTF; do
-          if grep -q "^$cfg=y" .config; then
-            :
-          elif grep -q "^# $cfg is not set" .config; then
-            sed -i "s/^# $cfg is not set/$cfg=y/" .config
-          else
-            sed -i "1i $cfg=y" .config
-          fi
-        done
 
         echo "=== BPF 工具链配置检查 ==="
         grep -E 'BPF_TOOLCHAIN|USE_LLVM' .config || echo "  未找到 BPF 配置"
@@ -295,6 +293,31 @@ jobs:
         check CONFIG_PACKAGE_daed
         check CONFIG_PACKAGE_kmod-nft-fullcone
         check CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_xr30
+        check CONFIG_BPF_TOOLCHAIN_HOST
+        check CONFIG_USE_LLVM_HOST
+
+        # BPF 工具链必须真的能跑起来，否则 bpf-headers 会在编译到一半才炸
+        echo "=== clang 探测 ==="
+        CLANG_BIN=""
+        for c in /usr/bin/clang /usr/bin/clang-14 /usr/bin/clang-13 /usr/bin/clang-12; do
+          [ -x "$c" ] && CLANG_BIN="$c" && break
+        done
+        if [ -z "$CLANG_BIN" ]; then
+          echo "::error::构建机上没有可用的 clang"
+          ls -l /usr/bin/clang* 2>/dev/null || echo "  /usr/bin 下没有 clang*"
+          fail=1
+        else
+          CLANG_VER=$("$CLANG_BIN" --target=bpfel -dM -E - < /dev/null | grep __clang_major__ | cut -d' ' -f3)
+          echo "  $CLANG_BIN 版本 $CLANG_VER"
+          if [ -z "$CLANG_VER" ] || [ "$CLANG_VER" -lt 12 ] 2>/dev/null; then
+            echo "::error::clang 版本不足或无法探测（需要 >= 12，实际 '$CLANG_VER'）"
+            fail=1
+          fi
+        fi
+        echo "=== llvm 工具探测 ==="
+        for tool in llc opt llvm-dis llvm-strip; do
+          if command -v "$tool" >/dev/null 2>&1; then echo "  OK   $tool -> $(command -v $tool)"; else echo "::error::$tool 缺失"; fail=1; fi
+        done
 
         if grep -q '^CONFIG_DAED_USE_VMLINUX_BTF=y' .config; then
           echo "::error::DAED_USE_VMLINUX_BTF 被选中了，但我们没有 vmlinux-btf 包"
