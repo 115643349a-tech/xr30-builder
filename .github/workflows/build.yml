@@ -125,10 +125,14 @@ jobs:
         rm -rf package/porxy/dae package/porxy/daed package/porxy/luci-app-daede
         for d in /workdir/daede-src/*/; do
           name=$(basename "$d")
-          if [ -f "$d/Makefile" ]; then
-            echo "安装包: $name"
-            cp -a "$d" package/porxy/
+          [ -f "$d/Makefile" ] || continue
+          # 跳过 vmlinux-btf：我们用内核自带 BTF，这个包需要 pahole 且会冲突
+          if [ "$name" = "vmlinux-btf" ]; then
+            echo "跳过: $name (使用内核自带 BTF)"
+            continue
           fi
+          echo "安装包: $name"
+          cp -a "$d" package/porxy/
         done
         echo "=== package/porxy ==="
         ls -la package/porxy/
